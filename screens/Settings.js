@@ -41,7 +41,7 @@ const Settings = ({ navigation }) => {
       <Row label="Order types" value={(ordering.orderTypes || []).join(", ")} />
       <Row label="Delivery fee" value={money(ordering.deliveryFee)} />
       <Row label="Free delivery over" value={money(ordering.freeDeliveryThreshold)} />
-      <Row label="Minimum order" value={ordering.minOrder ? money(ordering.minOrder) : "None"} />
+      <Row label="Minimum delivery order" value={ordering.minOrder ? money(ordering.minOrder) : "None"} />
       <Row label="Delivery radius (miles)" value={String(ordering.deliveryRadiusMiles ?? "")} />
       <Row label="Postcodes" value={(ordering.allowedPostcodePrefixes || []).join(", ")} />
       <Row label="Currency" value={ordering.currency} />

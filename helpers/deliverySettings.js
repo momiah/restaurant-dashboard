@@ -5,7 +5,8 @@
 //   - deliveryFee: charged on delivery orders; £0 means delivery is free.
 //   - freeDeliveryThreshold: orders of at least this much deliver free; 0 means
 //     delivery is always free (the fee is never charged).
-//   - minOrder: the smallest order accepted, for collection and delivery; 0 = none.
+//   - minOrder: the smallest DELIVERY order accepted; 0 = none. Collection orders
+//     never have a minimum.
 // Collection is always offered.
 
 export const LIMITS = { deliveryFee: 50, freeDeliveryThreshold: 1000, minOrder: 1000 };
@@ -68,8 +69,8 @@ export function toUpdate(values) {
 // is obvious (in particular that a threshold of 0 makes every delivery free).
 export function summary(values) {
   const min = parseMoney(values.minOrder);
-  const minText = min > 0 ? ` Minimum order ${money(min)}.` : "";
-  if (!values.delivery) return `Collection only: customers can't choose delivery.${minText}`;
+  const minText = min > 0 ? ` Minimum delivery order ${money(min)}; collection has no minimum.` : "";
+  if (!values.delivery) return "Collection only: customers can't choose delivery.";
   const fee = parseMoney(values.deliveryFee);
   const threshold = parseMoney(values.freeDeliveryThreshold);
   if (Number.isNaN(fee) || Number.isNaN(threshold)) return "";
