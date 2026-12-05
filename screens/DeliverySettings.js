@@ -72,12 +72,13 @@ export default function DeliverySettings({ navigation }) {
 
       <Card>
         <MoneyField
-          label="Minimum order (optional)"
-          help="Applies to collection and delivery. Leave blank for no minimum."
+          label="Minimum delivery order (optional)"
+          help="Applies to delivery orders only; collection has no minimum. Leave blank for no minimum."
           value={values.minOrder}
           onChange={set("minOrder")}
           error={errors.minOrder}
           placeholder="No minimum"
+          editable={values.delivery}
         />
       </Card>
 

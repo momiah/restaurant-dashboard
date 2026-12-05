@@ -46,7 +46,7 @@ it("saves a new fee, threshold and minimum to the restaurant record", async () =
   await renderScreen();
   await fireEvent.changeText(screen.getByLabelText("Delivery fee"), "3");
   await fireEvent.changeText(screen.getByLabelText("Free delivery on orders over"), "25");
-  await fireEvent.changeText(screen.getByLabelText("Minimum order (optional)"), "10");
+  await fireEvent.changeText(screen.getByLabelText("Minimum delivery order (optional)"), "10");
   expect(screen.getByTestId("delivery-summary")).toHaveTextContent(/£3\.00 delivery on orders under £25\.00/);
 
   await fireEvent.press(screen.getByText("Save delivery settings"));

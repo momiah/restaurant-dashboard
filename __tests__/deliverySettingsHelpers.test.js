@@ -59,8 +59,10 @@ describe("summary", () => {
   it("says plainly what customers pay", () => {
     expect(summary(base)).toBe("Customers pay £2.50 delivery on orders under £20.00; delivery is free from £20.00.");
     expect(summary({ ...base, deliveryFee: "0" })).toBe("Delivery is free on every order.");
-    expect(summary({ ...base, minOrder: "10" })).toMatch(/Minimum order £10.00\.$/);
+    expect(summary({ ...base, minOrder: "10" })).toMatch(/Minimum delivery order £10.00; collection has no minimum\.$/);
     expect(summary({ ...base, delivery: false })).toMatch(/^Collection only/);
+    // With delivery off the minimum doesn't apply to anything, so it isn't mentioned.
+    expect(summary({ ...base, delivery: false, minOrder: "10" })).toBe("Collection only: customers can't choose delivery.");
   });
   it("warns that a threshold of 0 means the fee is never charged", () => {
     expect(summary({ ...base, freeDeliveryThreshold: "0" })).toMatch(/always free: the £2.50 fee is never charged/);
