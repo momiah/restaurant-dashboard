@@ -31,7 +31,8 @@
         "expo-audio",
         {
           "microphonePermission": false,
-          "recordAudioAndroid": false
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
         }
       ],
       [
@@ -41,7 +42,8 @@
           "cameraPermission": "Allow camera access to take pictures of your menu items.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "./plugins/withLandscapeOnTablets"
     ]
   }
 }

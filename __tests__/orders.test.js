@@ -22,6 +22,23 @@ describe("isPaid", () => {
 });
 
 describe("newlyPaid (kitchen alarm)", () => {
+  it("does not treat an offline (cached) first snapshot as the baseline", () => {
+    const cached = newlyPaid([order("1")], null, { fromCache: true });
+    expect(cached.paid.map((o) => o.id)).toEqual(["1"]);
+    expect(cached.fresh).toEqual([]);
+    expect(cached.seen).toBeNull();
+    const server = newlyPaid([order("1"), order("2")], cached.seen);
+    expect(server.fresh).toEqual([]);
+    expect([...server.seen]).toEqual(["1", "2"]);
+  });
+
+  it("still rings for orders paid while the tablet was offline", () => {
+    const live = newlyPaid([order("1")], null);
+    const offline = newlyPaid([order("1")], live.seen, { fromCache: true });
+    const back = newlyPaid([order("1"), order("2")], offline.seen);
+    expect(back.fresh.map((o) => o.id)).toEqual(["2"]);
+  });
+
   it("never alarms for orders that already existed when the app opened", () => {
     const { paid, fresh, seen } = newlyPaid([order("1"), order("2"), order("3", "pending")], null);
     expect(paid.map((o) => o.id)).toEqual(["1", "2"]);

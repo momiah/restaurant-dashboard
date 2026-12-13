@@ -1,6 +1,7 @@
 import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { ActivityIndicator, View, Text } from "react-native";
+import { useKeepAwake } from "expo-keep-awake";
 import { ThemeProvider } from "styled-components/native";
 import { useState } from "react";
 import Dashboard from "./screens/Dashboard";
@@ -14,6 +15,14 @@ import { AuthProvider, useAuth } from "./context/AuthContext";
 import { buildTheme } from "./theme/defaultTheme";
 
 const Stack = createNativeStackNavigator();
+
+// A kitchen tablet sits on the counter all day: keep the screen on while an owner is
+// signed in so orders stay visible and the app is never put to sleep. Signed out, the
+// tablet's normal screen timeout applies.
+function KeepScreenAwake() {
+  useKeepAwake("signed-in-kitchen");
+  return null;
+}
 
 function AuthedApp() {
   const { user, restaurant, restaurantId, loading, error } = useAuth();
@@ -47,6 +56,7 @@ function AuthedApp() {
 
   return (
     <ThemeProvider theme={theme}>
+      <KeepScreenAwake />
       <NavigationContainer>
         <HomeHeader filter={filter} setFilter={setFilter} />
         <Stack.Navigator>

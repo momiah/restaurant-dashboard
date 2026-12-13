@@ -1,9 +1,19 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { TouchableOpacity, View, Text, Animated, Easing, Alert } from "react-native";
+import { TouchableOpacity, View, Text, Animated, Easing, Alert, AppState } from "react-native";
 import styled from "styled-components/native";
 import { Ionicons as Icon } from "@expo/vector-icons";
 import { useAudioPlayer, setAudioModeAsync } from "expo-audio";
-import { onSnapshot, collection, query, where, doc, updateDoc, serverTimestamp } from "firebase/firestore";
+import {
+  onSnapshot,
+  collection,
+  query,
+  where,
+  doc,
+  updateDoc,
+  serverTimestamp,
+  disableNetwork,
+  enableNetwork,
+} from "firebase/firestore";
 import DashboardNavConfig from "../components/DashboardNav/DashboardNav.config";
 import AllOrders from "../components/AllOrders";
 import { db } from "../config/firebase.config";
@@ -11,6 +21,26 @@ import { useAuth } from "../context/AuthContext";
 import { newlyPaid, ordersForView, isCompleted, orderRef } from "../helpers/orders";
 
 const ALARM = require("../assets/new-order-alarm.wav");
+
+// How long to wait before re-opening the order feed after it fails, and how often to
+// force a fresh connection while the tablet is offline.
+export const FEED_RETRY_MS = 10000;
+export const OFFLINE_KICK_MS = 30000;
+
+// The alarm must win over anything else playing, at full player volume. The kitchen app
+// is always on screen (the screen is kept awake), so it never plays in the background.
+const ALARM_AUDIO_MODE = { playsInSilentMode: true, interruptionMode: "doNotMix", shouldPlayInBackground: false };
+
+// Drop and re-open Firestore's connection. Its own retry backs off to about a minute,
+// so after Wi-Fi returns or the app wakes this gets live orders flowing straight away.
+const reconnectFirestore = async () => {
+  try {
+    await disableNetwork(db);
+    await enableNetwork(db);
+  } catch (err) {
+    console.error("Reconnect failed", err);
+  }
+};
 
 // `filter` is the order-type filter from the header (all / collection / delivery);
 // `view` is the left-hand nav (live / completed / all).
@@ -24,16 +54,42 @@ const Dashboard = ({ navigation, filter }) => {
   const pulseValue = useRef(new Animated.Value(1)).current;
   // Ids of paid orders we already know about; null until the first snapshot lands.
   const seenPaid = useRef(null);
+  // "connecting" until the server answers, "live" while it does, "offline" when the
+  // feed is only showing what the tablet already had.
+  const [connection, setConnection] = useState("connecting");
+  // Bumped to tear down and re-open the order feed.
+  const [feedKey, setFeedKey] = useState(0);
 
   const alarm = useAudioPlayer(ALARM);
 
   // A kitchen tablet must ring even with the silent switch on.
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    setAudioModeAsync(ALARM_AUDIO_MODE).catch(() => {});
   }, []);
+
+  // Coming back to the foreground (screen woken, another app closed): re-arm the
+  // audio, force a fresh connection and re-open the order feed.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      setAudioModeAsync(ALARM_AUDIO_MODE).catch(() => {});
+      reconnectFirestore();
+      setFeedKey((k) => k + 1);
+    });
+    return () => sub.remove();
+  }, []);
+
+  // While offline, keep nudging the connection rather than waiting on Firestore's
+  // back-off, so orders resume within seconds of the Wi-Fi coming back.
+  useEffect(() => {
+    if (connection !== "offline") return undefined;
+    const timer = setInterval(reconnectFirestore, OFFLINE_KICK_MS);
+    return () => clearInterval(timer);
+  }, [connection]);
 
   useEffect(() => {
     alarm.loop = true;
+    alarm.volume = 1;
     if (showPopup) {
       alarm.seekTo(0);
       alarm.play();
@@ -55,24 +111,40 @@ const Dashboard = ({ navigation, filter }) => {
 
   // One live subscription to this restaurant's orders. Only Stripe-confirmed (paid)
   // orders reach the kitchen; the alarm sounds when an order newly becomes paid,
-  // never for orders that already existed when the app opened.
+  // never for orders that already existed when the app opened. The seen-set survives
+  // re-opening the feed, so orders paid while the tablet was offline still ring.
+  useEffect(() => {
+    seenPaid.current = null;
+  }, [restaurantId]);
+
   useEffect(() => {
     if (!restaurantId) return undefined;
-    seenPaid.current = null;
+    let retry;
     const q = query(collection(db, "orders"), where("restaurantId", "==", restaurantId));
     const unsubscribe = onSnapshot(
       q,
+      { includeMetadataChanges: true },
       (snapshot) => {
+        const fromCache = snapshot.metadata?.fromCache === true;
+        setConnection(fromCache ? "offline" : "live");
         const all = snapshot.docs.map((d) => ({ ...d.data(), id: d.id }));
-        const { paid, fresh, seen } = newlyPaid(all, seenPaid.current);
+        const { paid, fresh, seen } = newlyPaid(all, seenPaid.current, { fromCache });
         seenPaid.current = seen;
         setOrders(paid);
         if (fresh.length > 0) setShowPopup(true);
       },
-      (err) => console.error("Order feed error", err)
+      (err) => {
+        // A failed listener never recovers by itself: open a new one shortly.
+        console.error("Order feed error", err);
+        setConnection("offline");
+        retry = setTimeout(() => setFeedKey((k) => k + 1), FEED_RETRY_MS);
+      }
     );
-    return unsubscribe;
-  }, [restaurantId]);
+    return () => {
+      clearTimeout(retry);
+      unsubscribe();
+    };
+  }, [restaurantId, feedKey]);
 
   const visibleOrders = useMemo(() => ordersForView(orders, view, filter), [orders, view, filter]);
   const liveCount = useMemo(() => orders.filter((o) => !isCompleted(o)).length, [orders]);
@@ -126,12 +198,21 @@ const Dashboard = ({ navigation, filter }) => {
           <Icon name="settings-outline" color={'white'} size={30} style={{marginLeft: 20, marginTop: 20}} onPress={() => navigation.navigate('Settings')}/>
       </NavContainer>
      
+      <OrdersColumn>
+      {connection === "offline" && (
+        <OfflineBanner accessibilityRole="alert">
+          <OfflineText>
+            Offline — reconnecting. New orders won't ring until the connection is back. Check the Wi-Fi.
+          </OfflineText>
+        </OfflineBanner>
+      )}
       <AllOrders
         orders={visibleOrders}
         onSetStatus={setOrderStatus}
         updating={updating}
         emptyMessage={view === "liveOrders" ? "No live orders right now." : "No orders yet."}
       />
+      </OrdersColumn>
     </DashboardContainer>
   );
 };
@@ -144,6 +225,22 @@ const NavContainer = styled.View({
   backgroundColor: "#2c3e50",
   height: "100%",
   width: "20%",
+});
+
+const OrdersColumn = styled.View({
+  flex: 1,
+});
+
+const OfflineBanner = styled.View({
+  backgroundColor: "#B3261E",
+  paddingVertical: 12,
+  paddingHorizontal: 16,
+});
+
+const OfflineText = styled.Text({
+  color: "white",
+  fontSize: 18,
+  fontWeight: "bold",
 });
 
 const DashboardContainer = styled.View({
