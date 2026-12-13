@@ -6,10 +6,14 @@ export const isPaid = (order) => order?.payment_status === "paid";
 
 // Given every order in a snapshot and the set of paid ids already seen (null on the
 // first snapshot), return the paid orders, the ones that are newly paid (alarm), and
-// the updated seen-set. The first snapshot never counts as "new".
-export function newlyPaid(allOrders, seen) {
+// the updated seen-set. The first snapshot from the server never counts as "new".
+// A snapshot served from the local cache (the tablet is offline) can be missing orders
+// paid since, so it never seeds the seen-set: otherwise those orders would land
+// silently when the connection comes back.
+export function newlyPaid(allOrders, seen, { fromCache = false } = {}) {
   const paid = allOrders.filter(isPaid);
   if (seen === null || seen === undefined) {
+    if (fromCache) return { paid, fresh: [], seen: null };
     return { paid, fresh: [], seen: new Set(paid.map((o) => o.id)) };
   }
   const next = new Set(seen);
