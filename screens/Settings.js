@@ -1,7 +1,10 @@
 import React from "react";
 import { ScrollView } from "react-native";
 import styled from "styled-components/native";
+import { useAudioPlayer } from "expo-audio";
 import { useAuth } from "../context/AuthContext";
+
+const ALARM = require("../assets/new-order-alarm.wav");
 
 const Row = ({ label, value }) => (
   <FieldRow>
@@ -17,6 +20,16 @@ const Settings = ({ navigation }) => {
   const ordering = restaurant?.ordering || {};
   const contact = restaurant?.contact || {};
   const address = restaurant?.address || {};
+  const alarm = useAudioPlayer(ALARM);
+
+  // Plays the new-order sound once at full volume, so staff can check the tablet's
+  // volume at the start of a shift.
+  const testAlarm = () => {
+    alarm.loop = false;
+    alarm.volume = 1;
+    alarm.seekTo(0);
+    alarm.play();
+  };
 
   return (
     <Container contentContainerStyle={{ padding: 20 }}>
@@ -50,6 +63,15 @@ const Settings = ({ navigation }) => {
       <SectionTitle>Payments</SectionTitle>
       <Row label="Provider" value={restaurant?.payments?.provider} />
       <Row label="Stripe account" value={restaurant?.payments?.stripeAccountId} />
+
+      <SectionTitle>Order alarm</SectionTitle>
+      <AlarmHint>
+        Play the new-order sound to check the tablet is loud enough. If it's quiet, turn up
+        the media volume with the tablet's volume buttons.
+      </AlarmHint>
+      <EditButton onPress={testAlarm} accessibilityRole="button" style={{ alignSelf: "flex-start" }}>
+        <EditText>Test the order alarm</EditText>
+      </EditButton>
 
       <Note>
         Change your delivery charges with Delivery settings, and your menu with the
@@ -125,6 +147,11 @@ const FieldValue = styled.Text({
   fontWeight: "500",
   flex: 1,
   textAlign: "right",
+});
+
+const AlarmHint = styled.Text({
+  color: "#6b6560",
+  marginBottom: 10,
 });
 
 const Note = styled.Text({

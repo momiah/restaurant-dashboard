@@ -7,23 +7,41 @@ import { buildTheme } from "../theme/defaultTheme";
 
 // --- Firestore fake: a live order feed we can push snapshots into ------------------
 let mockEmit;
+let mockFail;
+const mockSubscribe = jest.fn();
+const mockUnsubscribe = jest.fn();
 const mockUpdateDoc = jest.fn(() => Promise.resolve());
+const mockDisableNetwork = jest.fn(() => Promise.resolve());
+const mockEnableNetwork = jest.fn(() => Promise.resolve());
 jest.mock("firebase/firestore", () => ({
   collection: (_db, ...path) => ({ path: path.join("/") }),
   query: (ref) => ref,
   where: () => ({}),
   doc: (_db, ...path) => path.join("/"),
-  onSnapshot: (_q, next) => {
+  onSnapshot: (_q, options, next, error) => {
+    mockSubscribe(options);
     mockEmit = next;
-    return () => {};
+    mockFail = error;
+    return mockUnsubscribe;
   },
   updateDoc: (...args) => mockUpdateDoc(...args),
   serverTimestamp: () => "SERVER_TIME",
+  disableNetwork: (...args) => mockDisableNetwork(...args),
+  enableNetwork: (...args) => mockEnableNetwork(...args),
 }));
+// Capture the app-state listener so tests can bring the app back to the foreground.
+let mockAppStateChange;
+jest.spyOn(require("react-native").AppState, "addEventListener").mockImplementation((_type, fn) => {
+  mockAppStateChange = fn;
+  return { remove: jest.fn() };
+});
 jest.mock("../config/firebase.config", () => ({ db: {} }));
 jest.mock("../context/AuthContext", () => ({ useAuth: () => ({ restaurantId: "taco-monster" }) }));
 
-const feed = (orders) => ({ docs: orders.map(({ id, ...data }) => ({ id, data: () => data })) });
+const feed = (orders, { fromCache = false } = {}) => ({
+  docs: orders.map(({ id, ...data }) => ({ id, data: () => data })),
+  metadata: { fromCache },
+});
 const paid = (id, extra) => ({ id, payment_status: "paid", restaurantId: "taco-monster", total: 10, ...extra });
 
 const renderDashboard = () =>
@@ -95,4 +113,88 @@ it("tells the kitchen when an update fails", async () => {
 
   await fireEvent.press(screen.getByText("Start preparing"));
   await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith("Couldn't update order", expect.stringContaining("#1001")));
+});
+
+describe("staying live on a kitchen tablet", () => {
+  const offlineText = /Offline — reconnecting/;
+
+  it("listens for connection changes and shows when the tablet is offline", async () => {
+    await renderDashboard();
+    expect(mockSubscribe).toHaveBeenCalledWith({ includeMetadataChanges: true });
+    await act(() => mockEmit(feed([paid("cs_1", { orderNumber: 1001 })])));
+    expect(screen.queryByText(offlineText)).toBeNull();
+
+    await act(() => mockEmit(feed([paid("cs_1", { orderNumber: 1001 })], { fromCache: true })));
+    expect(screen.getByText(offlineText)).toBeTruthy();
+    expect(screen.getByText("#1001")).toBeTruthy(); // last known orders stay on screen
+
+    await act(() => mockEmit(feed([paid("cs_1", { orderNumber: 1001 })])));
+    expect(screen.queryByText(offlineText)).toBeNull();
+  });
+
+  it("rings for an order paid while the Wi-Fi was down", async () => {
+    await renderDashboard();
+    await act(() => mockEmit(feed([paid("cs_1", { orderNumber: 1001 })])));
+    await act(() => mockEmit(feed([paid("cs_1", { orderNumber: 1001 })], { fromCache: true })));
+    expect(screen.queryByText("New Order Received!")).toBeNull();
+
+    await act(() => mockEmit(feed([paid("cs_1", { orderNumber: 1001 }), paid("cs_2", { orderNumber: 1002 })])));
+    expect(screen.getByText("New Order Received!")).toBeTruthy();
+  });
+
+  it("does not ring for old orders when the app starts offline", async () => {
+    await renderDashboard();
+    await act(() => mockEmit(feed([], { fromCache: true })));
+    await act(() => mockEmit(feed([paid("cs_1", { orderNumber: 1001 })])));
+    expect(screen.queryByText("New Order Received!")).toBeNull();
+    expect(screen.getByText("#1001")).toBeTruthy();
+  });
+
+  it("re-opens the order feed after it fails", async () => {
+    jest.useFakeTimers();
+    jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await renderDashboard();
+      expect(mockSubscribe).toHaveBeenCalledTimes(1);
+      await act(() => mockFail(new Error("unavailable")));
+      expect(screen.getByText(offlineText)).toBeTruthy();
+      await act(() => jest.advanceTimersByTime(10000));
+      expect(mockUnsubscribe).toHaveBeenCalled();
+      expect(mockSubscribe).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("reconnects and re-opens the feed when brought back to the foreground", async () => {
+    await renderDashboard();
+    await act(() => mockEmit(feed([paid("cs_1", { orderNumber: 1001 })])));
+    await act(async () => mockAppStateChange("background"));
+    expect(mockDisableNetwork).not.toHaveBeenCalled();
+
+    await act(async () => mockAppStateChange("active"));
+    expect(mockDisableNetwork).toHaveBeenCalled();
+    expect(mockEnableNetwork).toHaveBeenCalled();
+    expect(mockSubscribe).toHaveBeenCalledTimes(2);
+
+    // Orders already known before the app was backgrounded don't ring again.
+    await act(() => mockEmit(feed([paid("cs_1", { orderNumber: 1001 })])));
+    expect(screen.queryByText("New Order Received!")).toBeNull();
+  });
+
+  it("keeps nudging the connection while offline", async () => {
+    jest.useFakeTimers();
+    try {
+      await renderDashboard();
+      await act(() => mockEmit(feed([], { fromCache: true })));
+      expect(mockDisableNetwork).not.toHaveBeenCalled();
+      await act(async () => jest.advanceTimersByTime(30000));
+      expect(mockDisableNetwork).toHaveBeenCalledTimes(1);
+      await act(() => mockEmit(feed([])));
+      await act(async () => jest.advanceTimersByTime(60000));
+      expect(mockDisableNetwork).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

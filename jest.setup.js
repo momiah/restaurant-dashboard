@@ -10,3 +10,5 @@ jest.mock("expo-audio", () => ({
 // React Native defines `self` at startup (Libraries/Core/setUpGlobals.js); the jest
 // preset doesn't, and firebase/functions reads it on import.
 if (global.self === undefined) global.self = global;
+// expo-keep-awake is a native module; the hook is a no-op in tests.
+jest.mock("expo-keep-awake", () => ({ useKeepAwake: jest.fn() }));
